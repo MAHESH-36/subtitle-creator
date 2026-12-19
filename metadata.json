@@ -1,0 +1,6 @@
+{
+  "name": "CueCraft",
+  "description": "Local-first browser video subtitle studio for transcribing, styling, and exporting captions with zero backend servers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
