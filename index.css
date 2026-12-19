@@ -1,0 +1,122 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-ui: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-ui);
+    background-color: #0b0d10;
+    color: #e6eaf0;
+    color-scheme: dark;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle studio scrollbars */
+.studio-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.studio-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.studio-scroll::-webkit-scrollbar-thumb {
+  background: #252b36;
+  border-radius: 9999px;
+}
+
+.studio-scroll::-webkit-scrollbar-thumb:hover {
+  background: #363f4e;
+}
+
+/* Studio range input styling */
+input[type='range'].studio-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: 9999px;
+  background: #232832;
+  outline: none;
+  cursor: pointer;
+}
+
+input[type='range'].studio-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 9999px;
+  background: #e5a00d;
+  border: 2px solid #0b0d10;
+  box-shadow: 0 0 0 1px rgba(229, 160, 13, 0.45);
+  transition: transform 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+input[type='range'].studio-range::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+input[type='range'].studio-range::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 9999px;
+  background: #e5a00d;
+  border: 2px solid #0b0d10;
+  box-shadow: 0 0 0 1px rgba(229, 160, 13, 0.45);
+  transition: transform 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+input[type='range'].studio-range:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px rgba(229, 160, 13, 0.35);
+}
+
+/* Color input reset */
+input[type='color'].studio-color {
+  -webkit-appearance: none;
+  appearance: none;
+  border: 1px solid #2a313d;
+  border-radius: 6px;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+input[type='color'].studio-color::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+input[type='color'].studio-color::-webkit-color-swatch {
+  border: none;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
