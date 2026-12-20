@@ -1,12 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Download, Palette, Sliders, Subtitles } from 'lucide-react';
 import { CaptionEditor } from './components/CaptionEditor';
 import { Header } from './components/Header';
+import { MobileExportPanel } from './components/MobileExportPanel';
 import { ProgressBanner } from './components/ProgressOverlay';
 import { StyleInspector } from './components/StyleInspector';
 import { VideoPreview } from './components/VideoPreview';
 import {
   AspectRatioMode,
+  AudioStats,
   CaptionSegment,
+  MobilePanelTab,
   SubtitleStyle,
   SubtitleTemplate,
   TemplateId,
@@ -38,8 +42,6 @@ import {
 import { exportBurnedInVideo } from './utils/videoExporter';
 import { transcribeAudioLocal } from './utils/whisper';
 
-type MobileTab = 'captions' | 'preview' | 'style';
-
 const INITIAL_TRANSCRIPTION: TranscriptionState = {
   status: 'idle',
   progress: 0,
@@ -56,6 +58,7 @@ const INITIAL_EXPORT: VideoExportState = {
 
 export default function App() {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const extractedAudioRef = useRef<HTMLAudioElement>(null);
   const demoRafRef = useRef<number>(0);
   const demoLastTickRef = useRef<number>(0);
   const exportAbortRef = useRef<AbortController | null>(null);
@@ -63,13 +66,15 @@ export default function App() {
 
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [extractedAudioUrl, setExtractedAudioUrl] = useState<string | null>(null);
+  const [isPlayingExtractedAudio, setIsPlayingExtractedAudio] = useState(false);
   const [isDemoMode, setIsDemoMode] = useState(false);
   const [demoImages, setDemoImages] = useState<Record<string, HTMLImageElement>>({});
 
   const [captions, setCaptions] = useState<CaptionSegment[]>([]);
   const [activeTemplateId, setActiveTemplateId] = useState<TemplateId | null>(DEFAULT_TEMPLATE.id);
   const [style, setStyle] = useState<SubtitleStyle>({ ...DEFAULT_TEMPLATE.style });
-  const [modelId, setModelId] = useState<WhisperModelId>('Xenova/whisper-tiny.en');
+  const [modelId, setModelId] = useState<WhisperModelId>('Xenova/whisper-tiny');
 
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -77,11 +82,12 @@ export default function App() {
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [aspectRatio, setAspectRatio] = useState<AspectRatioMode>('9:16');
+  const [audioStats, setAudioStats] = useState<AudioStats | null>(null);
 
   const [transcription, setTranscription] = useState<TranscriptionState>(INITIAL_TRANSCRIPTION);
   const [videoExport, setVideoExport] = useState<VideoExportState>(INITIAL_EXPORT);
   const [toast, setToast] = useState<string | null>(null);
-  const [mobileTab, setMobileTab] = useState<MobileTab>('preview');
+  const [mobileTab, setMobileTab] = useState<MobilePanelTab>('captions');
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -123,6 +129,13 @@ export default function App() {
       if (videoUrl) URL.revokeObjectURL(videoUrl);
     };
   }, [videoUrl]);
+
+  // Revoke extracted WAV playback URL on change/unmount
+  useEffect(() => {
+    return () => {
+      if (extractedAudioUrl) URL.revokeObjectURL(extractedAudioUrl);
+    };
+  }, [extractedAudioUrl]);
 
   // Smooth RAF playback clock for Sample Demo mode
   useEffect(() => {
@@ -194,16 +207,12 @@ export default function App() {
         );
         if (controller.signal.aborted) return;
 
-        if (extracted.isSilent) {
-          setTranscription({
-            status: 'error',
-            progress: 0,
-            backend: null,
-            message: '',
-            error: 'No audible speech detected in this video audio track.',
-          });
-          return;
-        }
+        setAudioStats(extracted.stats);
+        setIsPlayingExtractedAudio(false);
+        setExtractedAudioUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return URL.createObjectURL(extracted.wavBlob);
+        });
 
         const effectiveDuration = extracted.duration || durationHint;
         if (effectiveDuration > 0) {
@@ -219,7 +228,8 @@ export default function App() {
               setTranscription(progressState);
             }
           },
-          controller.signal
+          controller.signal,
+          extracted.stats
         );
 
         if (controller.signal.aborted) return;
@@ -269,7 +279,13 @@ export default function App() {
       setCurrentTime(0);
       setDuration(0);
       setCaptions([]);
-      setMobileTab('preview');
+      setAudioStats(null);
+      setIsPlayingExtractedAudio(false);
+      setExtractedAudioUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
+      setMobileTab('captions');
       showToast(`Loaded ${file.name} — auto-generating captions...`);
       // Automatically generate subtitles immediately without requiring a second click
       void runTranscription(file, modelId, 0);
@@ -288,14 +304,45 @@ export default function App() {
     setDuration(DEMO_DURATION);
     setCurrentTime(1.2);
     setIsPlaying(false);
+    setAudioStats(null);
+    setIsPlayingExtractedAudio(false);
+    setExtractedAudioUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
     setCaptions(DEMO_CAPTIONS.map((c) => ({ ...c })));
     setTranscription(INITIAL_TRANSCRIPTION);
-    setMobileTab('preview');
+    setMobileTab('captions');
     showToast('Loaded sample demo with 12 short 9:16 captions');
   }, [showToast, videoUrl]);
 
+  const handleTogglePlayExtractedAudio = useCallback(() => {
+    const audioEl = extractedAudioRef.current;
+    if (!audioEl || !extractedAudioUrl) return;
+    if (audioEl.paused || audioEl.ended) {
+      // Pause video preview so both audio tracks never clash
+      if (videoRef.current && !videoRef.current.paused) {
+        videoRef.current.pause();
+        setIsPlaying(false);
+      }
+      audioEl.currentTime = 0;
+      audioEl
+        .play()
+        .then(() => setIsPlayingExtractedAudio(true))
+        .catch(() => setIsPlayingExtractedAudio(false));
+    } else {
+      audioEl.pause();
+      audioEl.currentTime = 0;
+      setIsPlayingExtractedAudio(false);
+    }
+  }, [extractedAudioUrl]);
+
   const handleTogglePlay = useCallback(() => {
     if (!videoUrl && !isDemoMode) return;
+    if (extractedAudioRef.current && !extractedAudioRef.current.paused) {
+      extractedAudioRef.current.pause();
+      setIsPlayingExtractedAudio(false);
+    }
     if (isDemoMode) {
       setIsPlaying((prev) => !prev);
       return;
@@ -359,6 +406,13 @@ export default function App() {
     setActiveTemplateId(null);
     setStyle((prev) => ({ ...prev, ...patch }));
   }, []);
+
+  const handleVerticalPositionChange = useCallback(
+    (verticalPosition: number) => {
+      handleChangeStyle({ verticalPosition });
+    },
+    [handleChangeStyle]
+  );
 
   const handleUpdateCaption = useCallback((id: string, patch: Partial<CaptionSegment>) => {
     setCaptions((prev) => {
@@ -474,17 +528,29 @@ export default function App() {
   const hasMedia = Boolean(videoUrl) || isDemoMode;
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#0B0D10] text-[#E6EAF0]">
+    <div className="h-[100dvh] w-screen overflow-hidden flex flex-col bg-[#0B0D10] text-[#E6EAF0]">
+      {/* Hidden player for exact normalized 16kHz WAV sent to Whisper */}
+      <audio
+        ref={extractedAudioRef}
+        src={extractedAudioUrl ?? undefined}
+        onEnded={() => setIsPlayingExtractedAudio(false)}
+        onPause={() => setIsPlayingExtractedAudio(false)}
+        className="hidden"
+      />
+
       <Header
         hasVideoFile={Boolean(videoFile)}
         isDemoMode={isDemoMode}
         captionCount={captions.length}
         hasMedia={hasMedia}
+        hasExtractedAudio={Boolean(extractedAudioUrl)}
+        isPlayingExtractedAudio={isPlayingExtractedAudio}
         modelId={modelId}
         isBusy={isBusy}
         onModelChange={setModelId}
         onUploadFile={handleUploadFile}
         onTranscribe={handleTranscribe}
+        onTogglePlayExtractedAudio={handleTogglePlayExtractedAudio}
         onExportSRT={handleExportSRT}
         onExportVTT={handleExportVTT}
         onExportASS={handleExportASS}
@@ -501,39 +567,49 @@ export default function App() {
         onDismissExport={() => setVideoExport(INITIAL_EXPORT)}
       />
 
-      {/* Mobile Tab Switcher */}
-      <nav
-        aria-label="Workspace panels"
-        className="flex lg:hidden border-b border-[#20252E] bg-[#101318] shrink-0"
-      >
-        {(
-          [
-            { id: 'captions', label: `Captions (${captions.length})` },
-            { id: 'preview', label: 'Preview' },
-            { id: 'style', label: 'Style' },
-          ] as { id: MobileTab; label: string }[]
-        ).map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setMobileTab(tab.id)}
-            className={`flex-1 py-2.5 text-xs font-semibold border-b-2 transition-colors ${
-              mobileTab === tab.id
-                ? 'border-[#E5A00D] text-[#F8FAFC]'
-                : 'border-transparent text-[#7D8799]'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </nav>
+      {/* Responsive Workspace: Top Preview + Bottom Tabs on mobile (< md), 3-Panel Studio on desktop (>= md) */}
+      <main className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
+        {/* Live Video Preview (pinned top on mobile, center column on desktop) */}
+        <div className="order-1 md:order-2 h-[48svh] min-h-[310px] max-h-[430px] shrink-0 border-b border-[#20252E] md:border-b-0 md:h-full md:max-h-none md:min-h-0 md:flex-1 md:min-w-0 flex">
+          <VideoPreview
+            videoUrl={videoUrl}
+            videoFileName={videoFile?.name ?? null}
+            isDemoMode={isDemoMode}
+            demoScenes={DEMO_SCENES}
+            demoImages={demoImages}
+            videoRef={videoRef}
+            captions={captions}
+            style={style}
+            audioStats={audioStats}
+            currentTime={currentTime}
+            duration={duration}
+            isPlaying={isPlaying}
+            volume={volume}
+            isMuted={isMuted}
+            aspectRatio={aspectRatio}
+            onAspectRatioChange={setAspectRatio}
+            onVerticalPositionChange={handleVerticalPositionChange}
+            onVideoDimensions={handleVideoDimensions}
+            onTimeUpdate={setCurrentTime}
+            onDurationChange={setDuration}
+            onTogglePlay={handleTogglePlay}
+            onSeek={handleSeek}
+            onVolumeChange={(v) => {
+              setVolume(v);
+              if (v > 0 && isMuted) setIsMuted(false);
+            }}
+            onToggleMute={() => setIsMuted((m) => !m)}
+            onUploadFile={handleUploadFile}
+            onLoadDemo={handleLoadDemo}
+            onEnded={() => setIsPlaying(false)}
+          />
+        </div>
 
-      {/* Main 3-Panel Studio Workspace (plus Top Header = 4-Panel Layout) */}
-      <main className="flex-1 min-h-0 flex overflow-hidden">
+        {/* Left Panel: Caption Editor */}
         <div
           className={`${
-            mobileTab === 'captions' ? 'flex w-full' : 'hidden'
-          } lg:flex lg:w-auto min-h-0 h-full shrink-0`}
+            mobileTab === 'captions' ? 'flex flex-1 min-h-0' : 'hidden'
+          } order-2 md:order-1 md:flex md:flex-none md:w-auto md:h-full shrink-0 overflow-hidden`}
         >
           <CaptionEditor
             captions={captions}
@@ -555,63 +631,99 @@ export default function App() {
           />
         </div>
 
-        <div
-          className={`${
-            mobileTab === 'preview' ? 'flex flex-1' : 'hidden'
-          } lg:flex lg:flex-1 min-w-0 min-h-0 h-full`}
-        >
-          <VideoPreview
-            videoUrl={videoUrl}
-            videoFileName={videoFile?.name ?? null}
-            isDemoMode={isDemoMode}
-            demoScenes={DEMO_SCENES}
-            demoImages={demoImages}
-            videoRef={videoRef}
-            captions={captions}
-            style={style}
-            currentTime={currentTime}
-            duration={duration}
-            isPlaying={isPlaying}
-            volume={volume}
-            isMuted={isMuted}
-            aspectRatio={aspectRatio}
-            onAspectRatioChange={setAspectRatio}
-            onVideoDimensions={handleVideoDimensions}
-            onTimeUpdate={setCurrentTime}
-            onDurationChange={setDuration}
-            onTogglePlay={handleTogglePlay}
-            onSeek={handleSeek}
-            onVolumeChange={(v) => {
-              setVolume(v);
-              if (v > 0 && isMuted) setIsMuted(false);
-            }}
-            onToggleMute={() => setIsMuted((m) => !m)}
-            onUploadFile={handleUploadFile}
-            onLoadDemo={handleLoadDemo}
-            onEnded={() => setIsPlaying(false)}
-          />
-        </div>
-
-        <div
-          className={`${
-            mobileTab === 'style' ? 'flex w-full' : 'hidden'
-          } lg:flex lg:w-auto min-h-0 h-full shrink-0`}
-        >
+        {/* Right Panel on Desktop: Combined Templates + Styles */}
+        <div className="hidden md:flex md:order-3 md:w-auto min-h-0 h-full shrink-0">
           <StyleInspector
+            section="all"
             activeTemplateId={activeTemplateId}
             style={style}
             onApplyTemplate={handleApplyTemplate}
             onChangeStyle={handleChangeStyle}
           />
         </div>
+
+        {/* Mobile Active Secondary Panel (Templates / Styles / Export) */}
+        {mobileTab !== 'captions' && (
+          <div className="flex md:hidden order-2 flex-1 min-h-0 overflow-hidden">
+            {mobileTab === 'templates' && (
+              <StyleInspector
+                section="templates"
+                activeTemplateId={activeTemplateId}
+                style={style}
+                onApplyTemplate={handleApplyTemplate}
+                onChangeStyle={handleChangeStyle}
+              />
+            )}
+            {mobileTab === 'styles' && (
+              <StyleInspector
+                section="styles"
+                activeTemplateId={activeTemplateId}
+                style={style}
+                onApplyTemplate={handleApplyTemplate}
+                onChangeStyle={handleChangeStyle}
+              />
+            )}
+            {mobileTab === 'export' && (
+              <MobileExportPanel
+                hasVideoFile={Boolean(videoFile)}
+                isDemoMode={isDemoMode}
+                hasMedia={hasMedia}
+                captionCount={captions.length}
+                modelId={modelId}
+                isBusy={isBusy}
+                onModelChange={setModelId}
+                onTranscribe={handleTranscribe}
+                onExportSRT={handleExportSRT}
+                onExportVTT={handleExportVTT}
+                onExportASS={handleExportASS}
+                onExportVideo={handleExportVideo}
+                onDownloadStandaloneHtml={handleDownloadStandaloneHtml}
+              />
+            )}
+          </div>
+        )}
       </main>
+
+      {/* Thumb-Friendly Mobile Bottom Navigation (< md) */}
+      <nav
+        aria-label="Mobile workspace tabs"
+        className="md:hidden shrink-0 grid grid-cols-4 border-t border-[#20252E] bg-[#101318] pb-[env(safe-area-inset-bottom)]"
+      >
+        {(
+          [
+            { id: 'captions', label: `Captions${captions.length > 0 ? ` (${captions.length})` : ''}`, icon: Subtitles },
+            { id: 'templates', label: 'Templates', icon: Palette },
+            { id: 'styles', label: 'Styles', icon: Sliders },
+            { id: 'export', label: 'Export', icon: Download },
+          ] as { id: MobilePanelTab; label: string; icon: React.ComponentType<{ className?: string }> }[]
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = mobileTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setMobileTab(tab.id)}
+              className={`min-h-[54px] flex flex-col items-center justify-center gap-1 px-1 text-[11px] font-semibold transition-colors cursor-pointer relative ${
+                active ? 'text-[#E5A00D]' : 'text-[#8E99AD] hover:text-[#CBD5E1]'
+              }`}
+            >
+              {active && (
+                <span className="absolute top-0 left-3 right-3 h-0.5 bg-[#E5A00D] rounded-b-full" />
+              )}
+              <Icon className="h-4 w-4 shrink-0" />
+              <span className="truncate max-w-full">{tab.label}</span>
+            </button>
+          );
+        })}
+      </nav>
 
       {/* Subtle Toast Confirmation */}
       {toast && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 right-4 px-4 py-2 rounded-lg bg-[#1A1F28] border border-[#2F3847] text-xs font-medium text-[#F3F5F8] shadow-xl z-50 pointer-events-none"
+          className="fixed bottom-[68px] md:bottom-4 right-4 px-4 py-2 rounded-lg bg-[#1A1F28] border border-[#2F3847] text-xs font-medium text-[#F3F5F8] shadow-xl z-50 pointer-events-none"
         >
           {toast}
         </div>

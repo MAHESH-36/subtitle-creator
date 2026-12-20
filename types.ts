@@ -19,9 +19,22 @@ export type TemplateId =
   | 'social-pop'
   | 'minimalist-editorial';
 
-export type WhisperModelId = 'Xenova/whisper-tiny.en' | 'Xenova/whisper-base';
+export type WhisperModelId = 'Xenova/whisper-tiny' | 'Xenova/whisper-base';
 
 export type AspectRatioMode = '9:16' | '16:9';
+
+export type MobilePanelTab = 'captions' | 'templates' | 'styles' | 'export';
+
+export interface AudioStats {
+  rawPeak: number;
+  rawPeakDb: number;
+  normalizedPeak: number;
+  normalizedPeakDb: number;
+  gainApplied: number;
+  wasBoosted: boolean;
+  duration: number;
+  waveform: number[];
+}
 
 export interface CaptionSegment {
   id: string;
